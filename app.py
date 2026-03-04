@@ -67,141 +67,116 @@ def load_dataset():
 # Load or train model and scaler
 @st.cache_resource
 def load_model(dataset=None):
-    # If model and scaler do not exist or dataset is provided, create/train them
-    if dataset is not None or not os.path.exists('stroke_model_smote.h5') or not os.path.exists('scaler_smote.pkl'):
+
+    if dataset is not None:
         from tensorflow.keras.models import Sequential
         from tensorflow.keras.layers import Dense, Dropout
         from keras.optimizers import Adam
-        
-        if dataset is not None:
-            # Preprocess dataset
-            # Assume the target column is 'stroke' and remove any rows with missing values
-            df = dataset.dropna()
-            
-            # Encode categorical variables if needed
-            if 'gender' in df.columns:
-                df['gender'] = df['gender'].map({'Male': 0, 'Female': 1, 'Other': 2})
-            
-            if 'smoking_status' in df.columns:
-                df['smoking_status'] = df['smoking_status'].map({'Unknown': 0, 'never smoked': 1, 
-                                                                'formerly smoked': 2, 'smokes': 3})
-            
-            # Extract features and target
-            X = df.drop(['stroke', 'id'], axis=1, errors='ignore')
-            y = df['stroke']
-            
-            # Split the data
-            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-            
-            # Apply SMOTE to balance the dataset
-            smote = SMOTE(random_state=42)
-            X_train_smote, y_train_smote = smote.fit_resample(X_train, y_train)
-            
-            # Scale the features
-            scaler = StandardScaler()
-            X_train_scaled = scaler.fit_transform(X_train_smote)
-            X_test_scaled = scaler.transform(X_test)
-            
-            # Create the model
-            model = Sequential([
-                Dense(1024, activation='relu', input_shape=(X_train_scaled.shape[1],)),
-                Dropout(0.2),
-                Dense(512, activation='relu'),
-                Dropout(0.2),
-                Dense(256, activation='relu'),
-                Dropout(0.2),
-                Dense(128, activation='relu'),
-                Dropout(0.2),
-                Dense(64, activation='relu'),
-                Dropout(0.2),
-                Dense(32, activation='relu'),
-                Dropout(0.2),
-                Dense(16, activation='relu'),
-                Dropout(0.2),
-                Dense(1, activation='sigmoid')
-            ])
-            
-            model.compile(optimizer=Adam(learning_rate=0.001), 
-                          loss='binary_crossentropy', 
-                          metrics=['accuracy'])
-            
-            # Train the model
-            model.fit(X_train_scaled, y_train_smote, 
-                      validation_data=(X_test_scaled, y_test), 
-                      epochs=50, 
-                      batch_size=32, 
-                      verbose=1)
-            
-            # Evaluate the model
-            evaluation = model.evaluate(X_test_scaled, y_test)
-            st.write(f"Model accuracy on test set: {evaluation[1]:.4f}")
-            
-            # Save the model and scaler
-            model.save('stroke_model_smote.h5')
-            with open('scaler_smote.pkl', 'wb') as f:
-                pickle.dump(scaler, f)
-                
-            st.success("Model trained with SMOTE and saved successfully!")
-                
-        else:
-            # Create and compile a placeholder model
-            model = Sequential([
-                    Dense(1024, activation='relu', input_shape=(7,)),
-                    Dropout(0.2),
-                    Dense(512, activation='relu'),
-                    Dropout(0.2),
-                    Dense(256, activation='relu'),
-                    Dropout(0.2),
-                    Dense(128, activation='relu'),
-                    Dropout(0.2),
-                    Dense(64, activation='relu'),
-                    Dropout(0.2),
-                    Dense(32, activation='relu'),
-                    Dropout(0.2),
-                    Dense(16, activation='relu'),
-                    Dropout(0.2),
-                    Dense(1, activation='sigmoid')
-            ])
 
-            model.compile(optimizer=Adam(learning_rate=0.001), 
-                          loss='binary_crossentropy', 
-                          metrics=['accuracy'])
-            model.save('stroke_model_smote.h5')
+        df = dataset.copy()
 
-            # Create and fit the scaler on dummy data
-            scaler = StandardScaler()
-            dummy_data = np.array([
-                [0, 45, 0, 0, 90.0, 25.0, 1],  # gender, age, hypertension, heart_disease, glucose, bmi, smoking_status
-                [1, 60, 1, 1, 150.0, 30.0, 2],  # second sample just to avoid single-row warning
-            ])
-            scaler.fit(dummy_data)
+        # Drop missing
+        df = df.dropna()
 
-            # Save the fitted scaler
-            with open('scaler_smote.pkl', 'wb') as f:
-                pickle.dump(scaler, f)
+        # Encode categorical
+        df['gender'] = df['gender'].map({'Male':0,'Female':1,'Other':2})
+        df['ever_married'] = df['ever_married'].map({'No':0,'Yes':1})
+        df['Residence_type'] = df['Residence_type'].map({'Rural':0,'Urban':1})
+        df['work_type'] = df['work_type'].map({
+            'Private':0,
+            'Self-employed':1,
+            'Govt_job':2,
+            'children':3,
+            'Never_worked':4
+        })
+        df['smoking_status'] = df['smoking_status'].map({
+            'Unknown':0,
+            'never smoked':1,
+            'formerly smoked':2,
+            'smokes':3
+        })
 
-    # Load the model and scaler
-    model = tf.keras.models.load_model('stroke_model_smote.h5')
-    with open('scaler_smote.pkl', 'rb') as f:
-        scaler = pickle.load(f)
+        # Features & target
+        X = df.drop(['stroke','id'], axis=1)
+        feature_columns = X.columns.tolist()
 
-    return model, scaler
+        with open("features.pkl","wb") as f:
+            pickle.dump(feature_columns,f)
+        y = df['stroke']
+
+        # Split
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=0.2, random_state=42
+        )
+
+        # SMOTE
+        smote = SMOTE(random_state=42)
+        X_train, y_train = smote.fit_resample(X_train, y_train)
+
+        # Scale
+        scaler = StandardScaler()
+        X_train = scaler.fit_transform(X_train)
+        X_test = scaler.transform(X_test)
+
+        # Build model
+        model = Sequential([
+            Dense(128, activation='relu', input_shape=(X_train.shape[1],)),
+            Dropout(0.3),
+            Dense(64, activation='relu'),
+            Dropout(0.3),
+            Dense(32, activation='relu'),
+            Dense(1, activation='sigmoid')
+        ])
+
+        model.compile(
+            optimizer=Adam(0.001),
+            loss='binary_crossentropy',
+            metrics=['accuracy']
+        )
+
+        model.fit(
+            X_train, y_train,
+            validation_data=(X_test,y_test),
+            epochs=20,
+            batch_size=32,
+            verbose=1
+        )
+
+        model.save("stroke_model.keras")
+
+        with open("scaler.pkl","wb") as f:
+            pickle.dump(scaler,f)
+
+        return model, scaler
+
+    # Nếu không train thì load
+    if os.path.exists("stroke_model.keras") and os.path.exists("scaler.pkl"):
+        model = tf.keras.models.load_model("stroke_model.keras")
+        with open("scaler.pkl","rb") as f:
+            scaler = pickle.load(f)
+        return model, scaler
+    else:
+        st.warning("⚠️ Please upload dataset and train the model first.")
+        return None, None              
 
 # Main application
 with st.sidebar:
     st.header("Model Training")
-    st.write("Upload a dataset to train the model with SMOTE")
-    
+
     dataset = load_dataset()
-    
+
     if dataset is not None:
-        st.write("Dataset Preview:")
         st.dataframe(dataset.head())
-        
-        if st.button("Train Model with SMOTE"):
+
+        if st.button("Train Model"):
             model, scaler = load_model(dataset)
-    else:
-        model, scaler = load_model()
+
+            st.session_state.model = model
+            st.session_state.scaler = scaler
+
+    # Load model from session
+    model = st.session_state.get("model", None)
+    scaler = st.session_state.get("scaler", None)
 
 # Input form
 st.markdown("<p class='subheader'>Enter Your Health Information</p>", unsafe_allow_html=True)
@@ -212,63 +187,88 @@ with col1:
     gender = st.selectbox("Gender", ["Male", "Female"])
     age = st.number_input("Age", min_value=0, max_value=120, value=45)
     hypertension = st.selectbox("Hypertension", ["No", "Yes"])
+    ever_married = st.selectbox("Ever Married", ["No", "Yes"])
     
 with col2:
     heart_disease = st.selectbox("Heart Disease", ["No", "Yes"])
     avg_glucose_level = st.number_input("Average Glucose Level (mg/dL)", min_value=50.0, max_value=300.0, value=90.0)
     bmi = st.number_input("BMI", min_value=10.0, max_value=50.0, value=25.0)
     smoking_status = st.selectbox("Smoking Status", ["never smoked", "formerly smoked", "smokes"])
+    Residence_type = st.selectbox("Residence Type", ["Rural", "Urban"])
 
+    work_type = st.selectbox("Work Type", 
+        ["Private", "Self-employed", "Govt_job", "children", "Never_worked"])
 # Convert inputs to numeric
 hypertension = 1 if hypertension == "Yes" else 0
 heart_disease = 1 if heart_disease == "Yes" else 0
+ever_married = 1 if ever_married == "Yes" else 0
+Residence_type = 1 if Residence_type == "Urban" else 0
+work_type_dict = {
+    "Private": 0,
+    "Self-employed": 1,
+    "Govt_job": 2,
+    "children": 3,
+    "Never_worked": 4
+}
+
+work_type = work_type_dict[work_type]
 
 # Prediction function
-def predict_stroke():
-    input_data = pd.DataFrame({
-        'gender': [gender_dict[gender]],
-        'age': [age],
-        'hypertension': [hypertension],
-        'heart_disease': [heart_disease],
-        'avg_glucose_level': [avg_glucose_level],
-        'bmi': [bmi],
-        'smoking_status': [smoking_status_dict[smoking_status]]
-    })
+def predict_stroke(model, scaler):
+    
+    #Load feature order đã lưu lúc train
+    with open("features.pkl","rb") as f:
+        feature_columns = pickle.load(f)
 
+    input_data = pd.DataFrame([{
+        'gender': gender_dict[gender],
+        'age': age,
+        'hypertension': hypertension,
+        'heart_disease': heart_disease,
+        'ever_married': ever_married,
+        'work_type': work_type,
+        'Residence_type': Residence_type,
+        'avg_glucose_level': avg_glucose_level,
+        'bmi': bmi,
+        'smoking_status': smoking_status_dict[smoking_status]
+    }])
+    
+    input_data = input_data[feature_columns]
     input_data_scaled = scaler.transform(input_data)
+
     prediction = model.predict(input_data_scaled)
-    probability = float(prediction[0][0])
-    result = int(probability > 0.5)
-    return result, probability
+    prob = float(prediction[0][0])
+
+    return int(prob>0.25), prob
 
 # Prediction trigger
 if st.button("Predict Stroke Risk"):
+
+    model = st.session_state.get("model", None)
+    scaler = st.session_state.get("scaler", None)
+
+    if model is None:
+        st.error("Model is not loaded!")
+        st.stop()
+
     if name.strip() == "":
         st.warning("Please enter your name.")
     else:
         with st.spinner("Calculating stroke risk..."):
-            result, probability = predict_stroke()
+            result, probability = predict_stroke(model, scaler)
+
+        st.subheader("Prediction Result")
 
         if result == 0:
-            st.markdown(f"""
-            <div class='result-box-negative'>
-                <h3>Low Stroke Risk</h3>
-                <p style='color:#064420;'><strong>Based on the provided information, {name} has a low risk of stroke.</strong></p>
-                <p>Probability: {probability:.2%}</p>
-            </div>
-            """, unsafe_allow_html=True)
+            st.success(f"Low Stroke Risk")
         else:
-            st.markdown(f"""
-            <div class='result-box-positive'>
-                <h3>High Stroke Risk</h3>
-                <p style='color:#7B0000;'><strong>Based on the provided information, {name} has a high risk of stroke.</strong></p>
-                <p>Probability: {probability:.2%}</p>
-                <p>Please consult with a healthcare professional.</p>
-            </div>
-            """, unsafe_allow_html=True)
+            st.error(f"High Stroke Risk")
+
+        st.write(f"Probability: {probability:.2%}")
 
         # Summary
-        st.markdown("<p class='subheader'>Input Data Summary</p>", unsafe_allow_html=True)
+        st.subheader("Input Data Summary")
+
         summary_data = {
             'Name': name,
             'Gender': gender,
@@ -279,8 +279,8 @@ if st.button("Predict Stroke Risk"):
             'BMI': bmi,
             'Smoking Status': smoking_status
         }
-        st.table(pd.DataFrame([summary_data]))
 
+        st.table(pd.DataFrame([summary_data]))
 # Model performance visualization (will show after model training)
 if 'model' in locals():
     st.markdown("<p class='subheader'>Model Performance</p>", unsafe_allow_html=True)
